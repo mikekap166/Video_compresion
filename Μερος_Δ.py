@@ -3,6 +3,7 @@ from scipy.ndimage import zoom
 import math
 import time
 import matplotlib.pyplot as plt
+import DCT
 # Μέρος Α
 
 #   Α1
@@ -21,61 +22,10 @@ f0 = raw_data[0:frame_size_4_2_0] # Φτιάχνω εναν μονοδιαστα
 y_size = W * H  # το μεγεθως των bytes που ανιστοιχουν στο κανάλι φωτεινότητας Y
 uv_size = (W // 2) * (H // 2) # το μεγεθως των bytes που ανιστοιχουν σε κάθε επίπεδο χρώματος U = V
 
-#Α2
-
-Y_orig = f0[0:y_size].reshape((H, W))
-U_orig = f0[y_size : y_size + uv_size].reshape((H // 2, W // 2))  # περνουμε τα bytes απο το f0 που αντηστοιχουν μονο στο U και τα εκφραζουμε σε H // 2 Χ W // 2 πινακα
-V_orig = f0[y_size + uv_size :].reshape((H // 2, W // 2))  # περνουμε τα bytes απο το f0 που αντηστοιχουν μονο στο V και τα εκφραζουμε σε H // 2 Χ W // 2 πινακα
-# Υπερδειγματοληψία (4:2:0 -> 4:4:4) με μεθοδο Bilinear interpolation 
-U_4_4_4 = zoom(U_orig, 2, order=1)
-V_4_4_4 = zoom(V_orig, 2, order=1)
-#  Υποδειγματοληψία (4:4:4 -> 4:2:0) με μεθοδο μέσο όρο
-u_f = U_4_4_4.astype(np.float64)                                                      # ΑΙ used
-U_4_2_0 = np.round(
-    0.25 * (
-        u_f[0::2, 0::2] +   # Πάνω-αριστερά pixel κάθε 2x2
-        u_f[0::2, 1::2] +   # Πάνω-δεξιά pixel κάθε 2x2
-        u_f[1::2, 0::2] +   # Κάτω-αριστερά pixel κάθε 2x2
-        u_f[1::2, 1::2]     # Κάτω-δεξιά pixel κάθε 2x2
-    )
-).astype(np.uint8)
-
-v_f = V_4_4_4.astype(np.float64)
-V_4_2_0 = np.round(
-    0.25 * (
-        v_f[0::2, 0::2] +
-        v_f[0::2, 1::2] +
-        v_f[1::2, 0::2] +
-        v_f[1::2, 1::2]
-    )
-).astype(np.uint8)
-
-
-# 1. Υπολογισμός PSNR για το κανάλι U
-diff_U = U_orig.astype(np.float64) - U_4_2_0.astype(np.float64)
-mse_U = np.mean(diff_U ** 2)
-
-if mse_U == 0:
-    psnr_U = math.inf
-else:
-    psnr_U = 10.0 * np.log10((255.0 ** 2) / mse_U)
-
-
-
-# 1. Υπολογισμός PSNR για το κανάλι V
-diff_V = V_orig.astype(np.float64) - V_4_2_0.astype(np.float64)
-mse_V = np.mean(diff_V ** 2)
-
-if mse_V == 0:
-    psnr_V = math.inf
-else:
-    psnr_V = 10.0 * np.log10((255.0 ** 2) / mse_V)
-
-
 
 # ΜΕΡΟΣ Β
 
-print_intra = 0
+
 
 
 num_frames = len(raw_data) // frame_size_4_2_0 # Βρίσκω τον αριθμό των frames
@@ -84,6 +34,7 @@ frames = raw_frames[:, :y_size].reshape(num_frames, H, W) # Φτιάχνω έν�
 number_of_blocks = (W * H) // 16
 
 B = 4 # Block size
+DCT_BLOCK_SIZE = 4
 Qstep = 8 # Tο βήμα του προσωρινού κβαντιστή
 
 # Frames και blocks της original εικονας τα οποια χρησιμοποιουμαι για να υπολογησουμε το SAD
@@ -125,6 +76,19 @@ Worst_original_block = np.zeros((4,4), dtype=np.uint8)
 Worst_original_block_position = np.zeros((2), dtype=np.int32)
 Worst_original_block_predictions = {"Vertical": np.zeros((4, 4), dtype=np.uint8),"Horizontal": np.zeros((4, 4), dtype=np.uint8),"DC": np.zeros((4, 4), dtype=np.uint8)}
 worst_sad_frame = 0
+
+
+zigzag_energy = np.zeros((4,4), dtype=np.int32)
+
+zigzag_positions = [
+    (0,0),
+    (0,1), (1,0),
+    (2,0), (1,1), (0,2),
+    (0,3), (1,2), (2,1), (3,0),
+    (3,1), (2,2), (1,3),
+    (2,3), (3,2),
+    (3,3)
+]
 
 
 frame_pointer = 0
@@ -192,85 +156,47 @@ for y in range(0, H, B):
             predicted_frame[y:y+B, x:x+B] = DC_predicted_block
         
 
-        # Reconstructed_frame
+        # Reconstructed_frame, προσορινος κβαντιστης
         residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
         K_residual = Qstep * np.sign(residual/Qstep) * np.floor(np.abs(residual/Qstep) + 0.5)
         reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + K_residual,0,255).astype(np.uint8)
         reconstructed_frame[y:y+4, x:x+4] = reconstructed_block
 
+        # Μερος Δ DCT
 
-        # Μετρήσεις ενέργειας
-        original_frame_energy += np.sum(original_block.astype(np.int32) ** 2)
-        residuals_energy += np.sum(residual ** 2)
+        A = DCT.create_DCT_matrix()
+        dct = A @ residual @ A.T
 
-        mean_value = np.mean(original_block)
-        centered_block[:, :] = original_block.astype(np.int32) - mean_value
 
-        centered_frame_energy += np.sum(centered_block.astype(np.int32) ** 2)
+        if print_counter < 5:
+            print_counter += 1
+            # Μετρήσεις ενέργειας
+            original_frame_energy += np.sum(original_block.astype(np.int32) ** 2)
+            residuals_energy = np.sum(residual ** 2)
+            dct_energy = np.sum(dct ** 2)
+            mean_value = np.mean(original_block)
+            
+            # Υπολογισμος ενέργεια των συντελεστων DCT
+            zigzag_energy = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
+            
+            dct_original = A @ original_block[0:4] @ A.T
+            zigzag_energy_original = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
+            dct_energy_original = np.sum(dct ** 2)
+            print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the original frame is :", (np.sum(zigzag_energy_original[:4]) / dct_energy_original) * 100, "\n\n")
+            
+            print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the residual is :", (np.sum(zigzag_energy[:4]) / dct_energy) * 100, "\n\n")
+            
+            print("Residual energy :", residuals_energy,"DCT energy :", dct_energy ,"\n\n")
 
 reconstructed_frames_array[frame_pointer] = reconstructed_frame
 
-if print_intra == 1:
-    print("Residual energy of the first frame =", residuals_energy)
-    print("Energy of the Original first frame =", original_frame_energy)
-    print("Energy of the Original first minus the mean, frame =", centered_frame_energy)
-
-    print("\n\n\nThe block with the worst prediction is :",Worst_original_block_position,"\n\n\nWhich contains :", Worst_original_block,"\n\n\n The predictions are :",Worst_original_block_predictions)
-    print("\n\n\nPrediction Map :", prediction_map)
 
 
 
 
 
-# Δημιουργια χάρτη για την επιλεγμένη mode κάθε block.
 
-    # Υπολογιζω το πληθος των blocks σε καθε διασταση
-num_blocks_y = H // B
-num_blocks_x = W // B
-
-
-
-   # Σχεδίαση του Original Frame 0 με διαφορετικό χρώμα ανά Intra Prediction Mode
-
-# Υπολογισμός του κέντρου κάθε block 4x4
-block_centers_x = np.arange(prediction_map.shape[1]) * 4 + 2
-block_centers_y = np.arange(prediction_map.shape[0]) * 4 + 2
-
-block_grid_x, block_grid_y = np.meshgrid(
-    block_centers_x,
-    block_centers_y
-)
-
-# Δημιουργία διαγράμματος
-plt.figure(figsize=(12, 8))
-
-# Εμφάνιση του αρχικού Frame 0
-plt.imshow(frames[0], cmap="gray", origin="upper")
-
-# Επιλογή blocks ανάλογα με το Prediction Mode
-dc_mask = prediction_map == "DC"
-horizontal_mask = prediction_map == "Horizontal"
-vertical_mask = prediction_map == "Vertical"
-
-# DC: Μπλε
-plt.scatter(block_grid_x[dc_mask], block_grid_y[dc_mask], color="blue", s=5, label="DC", zorder=2)
-
-# Horizontal: Πράσινο
-plt.scatter(block_grid_x[horizontal_mask], block_grid_y[horizontal_mask], color="lime", s=5, label="Horizontal", zorder=3)
-
-# Vertical: Κόκκινο
-plt.scatter(block_grid_x[vertical_mask], block_grid_y[vertical_mask], color="red", s=5, label="Vertical", zorder=4)
-
-# Ρυθμίσεις διαγράμματος
-plt.title("Intra Prediction Modes - Original Frame 0")
-plt.xlabel("X (pixels)")
-plt.ylabel("Y (pixels)")
-plt.xlim(0, W)
-plt.ylim(H, 0)
-plt.legend()
-plt.tight_layout()
-plt.show()
-
+  
 
 
 
@@ -745,221 +671,6 @@ print("The PSNR for Three Step Search is :", psnr_TSS, "\n\n")
 
 
 
-
-
-
-
-# Σχεδιάστε το πεδίο των διανυσμάτων κίνησης πάνω στο frame
-
-
-
-    # Υπολογιζω το κεντρο καθε block
-x = np.arange(num_blocks_x) * B + B / 2
-y = np.arange(num_blocks_y) * B + B / 2
-
-X, Y = np.meshgrid(x, y)
-
-# Δημιουργία πλέγματος 2 γραμμών και 3 στηλών
-fig, axes = plt.subplots(2, 2, figsize=(15, 10))
-
-# Μετατρέπουμε το 2D πλέγμα axes σε 1D λίστα για εύκολη προσπέλαση
-axes = axes.flatten()
-
-
-
-
-
-    # Εμφάνιση του αρχικού frame 0
-
-axes[0].imshow(frames[0], cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[0].scatter(X, Y, color="red" ,s=5, zorder=2)
-
-axes[0].set_title("Original Frame 0")
-axes[0].set_xlabel("X (pixels)")
-axes[0].set_ylabel("Y (pixels)")
-axes[0].set_xlim(0, original_current_frame.shape[1])
-axes[0].set_ylim(original_current_frame.shape[0], 0)
-
-
-
-# Εμφάνιση του αρχικού reconstructed frame 0
-axes[1].imshow(reconstructed_frames_array[0], cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[1].scatter(X, Y, color="red" ,s=5, zorder=2)
-
-axes[1].set_title("Reconstructed Frame 0")
-axes[1].set_xlabel("X (pixels)")
-axes[1].set_ylabel("Y (pixels)")
-axes[1].set_xlim(0, original_current_frame.shape[1])
-axes[1].set_ylim(original_current_frame.shape[0], 0)
-
-
-    # Εμφάνιση του αρχικού frame 1 για Full Search
-axes[2].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[2].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[2].quiver(X, Y, MV_x_FS_SAD, MV_y_FS_SAD, color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[2].set_title("MV map for every block in Frame 1 with FS")
-axes[2].set_xlabel("X (pixels)")
-axes[2].set_ylabel("Y (pixels)")
-axes[2].set_xlim(0, original_current_frame.shape[1])
-axes[2].set_ylim(original_current_frame.shape[0], 0)
-
-
- # Εμφάνιση του αρχικού frame 1 για Three Step Search
-axes[3].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[3].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[3].quiver(X, Y, MV_x_TSS_SAD, MV_y_TSS_SAD, color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[3].set_title("MV map for every block in Frame 1 with TSS")
-axes[3].set_xlabel("X (pixels)")
-axes[3].set_ylabel("Y (pixels)")
-axes[3].set_xlim(0, original_current_frame.shape[1])
-axes[3].set_ylim(original_current_frame.shape[0], 0)
-
-plt.tight_layout()
-plt.show()
-
-
-
-# Eμφανιση φραφιματοςω για FS TSS με RDO κρητιριο για καθε λ
-
-
-X, Y = np.meshgrid(x, y)
-
-# Δημιουργία πλέγματος 2 γραμμών και 3 στηλών
-fig, axes = plt.subplots(2, 2, figsize=(15, 10))
-
-# Μετατρέπουμε το 2D πλέγμα axes σε 1D λίστα για εύκολη προσπέλαση
-axes = axes.flatten()
-
-
-
-
-
-    # Εμφάνιση του αρχικού frame 0
-
-axes[0].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[0].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[0].quiver(X, Y, MV_x_TSS_RDO_lam[0], MV_y_TSS_RDO_lam[0], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[0].set_title("MV map for every block in Frame 1 with TSS with criterion RDO for λ = 0")
-axes[0].set_xlabel("X (pixels)")
-axes[0].set_ylabel("Y (pixels)")
-axes[0].set_xlim(0, original_current_frame.shape[1])
-axes[0].set_ylim(original_current_frame.shape[0], 0)
-
-
-
-# Εμφάνιση του αρχικού reconstructed frame 0
-axes[1].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[1].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[1].quiver(X, Y, MV_x_TSS_RDO_lam[1], MV_y_TSS_RDO_lam[1], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[1].set_title("MV map for every block in Frame 1 with TSS with criterion RDO for λ = 3")
-axes[1].set_xlabel("X (pixels)")
-axes[1].set_ylabel("Y (pixels)")
-axes[1].set_xlim(0, original_current_frame.shape[1])
-axes[1].set_ylim(original_current_frame.shape[0], 0)
-
-
-    # Εμφάνιση του αρχικού frame 1 για Full Search
-axes[2].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[2].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[2].quiver(X, Y, MV_x_TSS_RDO_lam[2], MV_y_TSS_RDO_lam[2], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[2].set_title("MV map for every block in Frame 1 with TSS with criterion RDO for λ = 12")
-axes[2].set_xlabel("X (pixels)")
-axes[2].set_ylabel("Y (pixels)")
-axes[2].set_xlim(0, original_current_frame.shape[1])
-axes[2].set_ylim(original_current_frame.shape[0], 0)
-
-
- # Εμφάνιση του αρχικού frame 1 για Three Step Search
-axes[3].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[3].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[3].quiver(X, Y, MV_x_TSS_RDO_lam[3], MV_y_TSS_RDO_lam[3], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[3].set_title("MV map for every block in Frame 1 with TSS with criterion RDO for λ = 48")
-axes[3].set_xlabel("X (pixels)")
-axes[3].set_ylabel("Y (pixels)")
-axes[3].set_xlim(0, original_current_frame.shape[1])
-axes[3].set_ylim(original_current_frame.shape[0], 0)
-
-plt.tight_layout()
-plt.show()
-
-
-# για Full seasrch
-
-
-# Δημιουργία πλέγματος 2 γραμμών και 3 στηλών
-fig, axes = plt.subplots(2, 2, figsize=(15, 10))
-
-# Μετατρέπουμε το 2D πλέγμα axes σε 1D λίστα για εύκολη προσπέλαση
-axes = axes.flatten()
-
-
-axes[0].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[0].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[0].quiver(X, Y, MV_x_FS_RDO_lam[0], MV_y_FS_RDO_lam[0], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[0].set_title("MV map for every block in Frame 1 with FS with criterion RDO for λ = 0")
-axes[0].set_xlabel("X (pixels)")
-axes[0].set_ylabel("Y (pixels)")
-axes[0].set_xlim(0, original_current_frame.shape[1])
-axes[0].set_ylim(original_current_frame.shape[0], 0)
-
-
-
-# Εμφάνιση του αρχικού reconstructed frame 0
-axes[1].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[1].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[1].quiver(X, Y, MV_x_FS_RDO_lam[1], MV_y_FS_RDO_lam[1], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[1].set_title("MV map for every block in Frame 1 with FS with criterion RDO for λ = 3")
-axes[1].set_xlabel("X (pixels)")
-axes[1].set_ylabel("Y (pixels)")
-axes[1].set_xlim(0, original_current_frame.shape[1])
-axes[1].set_ylim(original_current_frame.shape[0], 0)
-
-
-    # Εμφάνιση του αρχικού frame 1 για Full Search
-axes[2].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[2].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[2].quiver(X, Y, MV_x_FS_RDO_lam[2], MV_y_FS_RDO_lam[2], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[2].set_title("MV map for every block in Frame 1 with FS with criterion RDO for λ = 12")
-axes[2].set_xlabel("X (pixels)")
-axes[2].set_ylabel("Y (pixels)")
-axes[2].set_xlim(0, original_current_frame.shape[1])
-axes[2].set_ylim(original_current_frame.shape[0], 0)
-
-
- # Εμφάνιση του αρχικού frame 1 για Three Step Search
-axes[3].imshow(original_current_frame, cmap="gray", origin="upper")
-# Σχεδίαση των διανυσμάτων κίνησης
-axes[3].scatter(X, Y, color="red" ,s=5, zorder=2)
-axes[3].quiver(X, Y, MV_x_FS_RDO_lam[3], MV_y_FS_RDO_lam[3], color="red", angles="xy", scale_units="xy", scale=1)
-
-axes[3].set_title("MV map for every block in Frame 1 with FS with criterion RDO for λ = 48")
-axes[3].set_xlabel("X (pixels)")
-axes[3].set_ylabel("Y (pixels)")
-axes[3].set_xlim(0, original_current_frame.shape[1])
-axes[3].set_ylim(original_current_frame.shape[0], 0)
-
-plt.tight_layout()
-plt.show()
 
 
 
