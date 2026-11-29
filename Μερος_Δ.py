@@ -95,6 +95,7 @@ frame_pointer = 0
 print_counter = 0
 # Frame 0
 # Intra 4X4 
+print("\n\n Intra prediction of the first frame\n\n")
 for y in range(0, H, B):
     for x in range(0, W, B):
         # mode : vertical
@@ -203,358 +204,279 @@ reconstructed_frames_array[frame_pointer] = reconstructed_frame
 # Μερος Γ 
 
 
-loop_counter = 0
+
 # λ values
-lam_array = np.array([0, 3, 12, 48])
-num_lams = 4
+
+lam = 12
 
 
-frame_pointer += 1
-best_j_position = np.zeros((4, 2), dtype=np.int32)
-predicted_frame_SAD = np.zeros((H, W), dtype=np.uint8)
-predicted_frame_RDO = np.zeros((num_lams, H, W), dtype=np.uint8)
-reconstructed_frame = np.zeros((H, W), dtype=np.uint8)
-B = 16
+for i_1 in range(10) :
+    print("Loop counter", i_1)
+    loop_counter = 0
+    
+    frame_pointer += 1
+    best_j_position = np.zeros(2, dtype=np.int32)
+    predicted_frame_RDO = np.zeros((H, W), dtype=np.uint8)
+    reconstructed_frame = np.zeros((H, W), dtype=np.uint8)
+    B = 16
 
 
-# RDO αρχικοποιησεις
-MVp = np.zeros((4, 2), dtype=np.int32)
-L_y = np.zeros((4), dtype=np.int32)
-L_x = np.zeros((4), dtype=np.int32)
-search_range = 16
+    # RDO αρχικοποιησεις
+    MVp = np.zeros((2), dtype=np.int32)
+    L_y = 0
+    L_x = 0
+    search_range = 16
 
-previous_frame = reconstructed_frames_array[frame_pointer - 1]
-original_current_frame = frames[frame_pointer]
+    previous_frame = reconstructed_frames_array[frame_pointer - 1]
+    original_current_frame = frames[frame_pointer]
 
-# Numer of blocks ανα αξονα
-num_blocks_y = H // B
-num_blocks_x = W // B
+    # Numer of blocks ανα αξονα
+    num_blocks_y = H // B
+    num_blocks_x = W // B
 
-# Σε αυτους τους πινακες θα αποθηκευουμε MV για καθε block για καθε αξονα 
-MV_x_FS_SAD = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
-MV_y_FS_SAD = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
-
-
-# Σε αυτων τον πινακα θα αποθηκευουμε MV για καθε block για καθε αξονα για καθε λ
+    # Σε αυτους τους πινακες θα αποθηκευουμε MV για καθε block για καθε αξονα 
+    MV_x_FS_SAD = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
+    MV_y_FS_SAD = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
 
 
-MV_x_FS_RDO_lam = np.zeros((num_lams, num_blocks_y, num_blocks_x), dtype=np.int32)
-MV_y_FS_RDO_lam = np.zeros((num_lams, num_blocks_y, num_blocks_x), dtype=np.int32)
+    # Σε αυτων τον πινακα θα αποθηκευουμε MV για καθε block για καθε αξονα για καθε λ
 
 
-# Blocks για υπολογισμο του RDO
-upper_block_MV = np.zeros((2), dtype=np.int32)
-left_block_MV = np.zeros((2), dtype=np.int32)
-upper_right_block_MV = np.zeros((2), dtype=np.int32)
-MVD = np.zeros((4, 2), dtype=np.int32)
-
-# Πινακας για να μετραμε τα sads
-sad_count = 0 
+    MV_x_FS_RDO = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
+    MV_y_FS_RDO = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
 
 
+    # Blocks για υπολογισμο του RDO
+    upper_block_MV = np.zeros((2), dtype=np.int32)
+    left_block_MV = np.zeros((2), dtype=np.int32)
+    upper_right_block_MV = np.zeros((2), dtype=np.int32)
+    MVD = np.zeros((2), dtype=np.int32)
+
+    # Πινακας για να μετραμε τα sads
+    sad_count = 0 
 
 
-#
-previous_frame_block_coordinates_x = 0
-previous_frame_block_coordinates_y = 0
-
-# Αρχη μετρηση χρονου για full search
-start = time.perf_counter()
 
 
-# FULL SEARCH
+    #
+    previous_frame_block_coordinates_x = 0
+    previous_frame_block_coordinates_y = 0
+
+    # Αρχη μετρηση χρονου για full search
+    start = time.perf_counter()
 
 
-# Επανάληψη σε όλα τα blocks του current frame
-for y in range(num_blocks_y):
-    for x in range(num_blocks_x):
-        loop_counter += 1
-        original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
-        # Αρχικοποιω μια μεταβλητη που περιεχει το καλυτερο SAD και μια αλλη για την θεση του block
-        best_sad = np.inf
-        best_sad_position = np.zeros((2), dtype=np.int32)
-        best_j = np.zeros((4), dtype=np.float64)
-        best_j[:] = np.inf
-        # Υπολογιζω το MVp
-        for m in range(num_lams):
+    # FULL SEARCH
+
+
+    # Επανάληψη σε όλα τα blocks του current frame
+    for y in range(num_blocks_y):
+        for x in range(num_blocks_x):
+            original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
+            # Αρχικοποιω μια μεταβλητη που περιεχει το καλυτερο SAD και μια αλλη για την θεση του block
+            best_sad = np.inf
+            best_sad_position = np.zeros((2), dtype=np.int32)
+            best_j = np.inf
+            # Υπολογιζω το MVp
             if y > 0:
-                upper_block_MV = np.array([MV_y_FS_RDO_lam[m, y - 1, x], MV_x_FS_RDO_lam[m, y - 1, x]])
+                upper_block_MV = np.array([MV_y_FS_RDO[y - 1, x], MV_x_FS_RDO[y - 1, x]])
             else:
                 upper_block_MV = np.array([0, 0])
             
             if x > 0:
-                left_block_MV = np.array([MV_y_FS_RDO_lam[m, y, x - 1], MV_x_FS_RDO_lam[m, y, x - 1]])
+                left_block_MV = np.array([MV_y_FS_RDO[y, x - 1], MV_x_FS_RDO[y, x - 1]])
             else:
                 left_block_MV = np.array([0, 0])
             
             if y > 0 and x < num_blocks_x - 1 :
-                upper_right_block_MV = np.array([MV_y_FS_RDO_lam[m, y - 1, x + 1], MV_x_FS_RDO_lam[m, y - 1, x + 1]])
+                upper_right_block_MV = np.array([MV_y_FS_RDO[y - 1, x + 1], MV_x_FS_RDO[y - 1, x + 1]])
             else:
                 upper_right_block_MV = np.array([0, 0]) 
 
 
             
-            MVp[m] = np.round(np.median([upper_right_block_MV, upper_block_MV, left_block_MV], axis=0)).astype(np.int32)
-         
+            MVp = np.round(np.median([upper_right_block_MV, upper_block_MV, left_block_MV], axis=0)).astype(np.int32)
+            
 
-        
-
-
-        
+            
 
 
- # Εξέταση όλων των πιθανών μετατοπίσεων του block του οποιου εξεταζουμε
-        for dy in range(-search_range, search_range + 1):
+            
 
 
-            for m in range(num_lams):
-                MVD[m, 0] = dy - MVp[m,0]
+    # Εξέταση όλων των πιθανών μετατοπίσεων του block του οποιου εξεταζουμε
+            for dy in range(-search_range, search_range + 1):
+
+
+                MVD[0] = dy - MVp[0]
                 
-                if MVD[m, 0] > 0 :
-                    k = 2 * MVD[m, 0] - 1
+                if MVD[0] > 0 :
+                    k = 2 * MVD[0] - 1
                 else :
-                    k = -2 * MVD[m, 0]
+                    k = -2 * MVD[0]
                 
-                L_y[m] = 2 * math.floor(math.log2(k + 1)) + 1
-            
-
-            for dx in range(-search_range, search_range + 1):
-
-                # Yπολογιζω τις πραγματικες συντεταγμενες 
-                previous_frame_block_coordinates_x = x * B + dx
-                previous_frame_block_coordinates_y = y * B + dy
-                if (previous_frame_block_coordinates_y < 0 or previous_frame_block_coordinates_x < 0 or
-                    previous_frame_block_coordinates_y + B > H or previous_frame_block_coordinates_x + B > W):
-                    continue
-
-                # Υπολογιζω το block με το οποιο θα συγκρινω
-                previous_block = previous_frame[previous_frame_block_coordinates_y:previous_frame_block_coordinates_y + B,
-                previous_frame_block_coordinates_x : previous_frame_block_coordinates_x + B]
-
-                # Υπολογισμός SAD
-                sad = np.sum(np.abs(original_block.astype(np.int32) - previous_block.astype(np.int32)))
-                sad_count += 1
-
-                #Συγκριση SAD
-                if sad < best_sad:
-                    best_sad = sad
-                    best_sad_position[0] = dy
-                    best_sad_position[1] = dx
-
-
-                # Υπολογισμος RDO , J = SAD + λ·R(MVD)
-                for m in range(num_lams):
-                    MVD[m, 1] = dx - MVp[m, 1]
-                    
-                    if MVD[m, 1] > 0 :
-                        k = 2 * MVD[m, 1] - 1
-                    else :
-                        k = -2 * MVD[m, 1]
-                    
-                    L_x[m] = 2 * math.floor(math.log2(k + 1)) + 1
-                    
-                    
-                    RDO = L_x[m] + L_y[m]
-                    
-                    j = sad + lam_array[m] * RDO
-                    
-                    
-                    
-                    if best_j[m] > j:
-                        best_j[m] = j
-                        best_j_position[m, 0] = dy
-                        best_j_position[m, 1] = dx
-
-
-
-
+                L_y = 2 * math.floor(math.log2(k + 1)) + 1
                 
 
+                for dx in range(-search_range, search_range + 1):
 
-        # Αποθηκευω το Motion Vector για καθε block
-        MV_x_FS_SAD[y, x] =  best_sad_position[1]
-        MV_y_FS_SAD[y, x] = best_sad_position[0]
-        dx = MV_x_FS_SAD[y,x]
-        dy = MV_y_FS_SAD[y,x]
-
-
-        # Aντιστάθμιση κίνησης
-        predicted_frame_SAD[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
-
-        for m in range(num_lams):
-            MV_x_FS_RDO_lam[m, y, x] = best_j_position[m, 1]
-            MV_y_FS_RDO_lam[m, y, x] = best_j_position[m, 0]
-            dx = MV_x_FS_RDO_lam[m, y, x]
-            dy = MV_y_FS_RDO_lam[m, y, x]
-            
-            
-
-
-# Υπολογησμος PSNR για Full Search
-mse = np.mean((original_current_frame.astype(np.float64) - predicted_frame_SAD.astype(np.float64)) ** 2)
-if mse == 0:
-    psnr_FS = math.inf
-else:
-    psnr_FS = 10.0 * np.log10((255.0 ** 2) / mse)
-
-# Τελος μετρησης χρονου για full search
-elapsed = time.perf_counter() - start
-print("Full Search\n\n\n")
-print("The time full search needed to finish is :", elapsed, "seconds\n\n")
-print("The amount of times the Full search calculated SAD : ", sad_count, "\n\n")
-print("The PSNR for Full Search is :", psnr_FS, "\n\n")
-
-
-               
-
-# Three Step Search
-
-
-# Αρχη μετρηση χρονου για Three Step Search
-start = time.perf_counter()
-
-
-# Blocks για υπολογισμο του RDO
-upper_block_MV = np.zeros((2), dtype=np.int32)
-left_block_MV = np.zeros((2), dtype=np.int32)
-upper_right_block_MV = np.zeros((2), dtype=np.int32)
-MVD = np.zeros((4, 2), dtype=np.int32)
-
-
-# Χαρτης για το ποιο λ ηταν το ποιο βελτιστο
-map_Lam_TSS = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
-
-best_j[:] = np.inf
-center_dx = 0
-center_dy = 0
-# ενα κεντρο για καθε  λ
-center_dx_RDO = np.zeros(num_lams, dtype=np.int32)
-center_dy_RDO = np.zeros(num_lams, dtype=np.int32)
-
-MV_x_TSS_SAD = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
-MV_y_TSS_SAD = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
-
-
-# Σε αυτων τον πινακα θα αποθηκευουμε MV για καθε block για καθε αξονα για καθε λ
-MV_x_TSS_RDO_lam = np.zeros((num_lams, num_blocks_y, num_blocks_x), dtype=np.int32)
-MV_y_TSS_RDO_lam = np.zeros((num_lams, num_blocks_y, num_blocks_x), dtype=np.int32)
-
-
-sad_count = 0
-predicted_frame_SAD = np.zeros((H, W), dtype=np.uint8)
-
-# Επανάληψη σε όλα τα blocks του current frame
-for y in range(num_blocks_y):
-    for x in range(num_blocks_x):
-        original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
-        center_dx = 0
-        center_dy = 0
-
-
-        # Αρχικοποιω μια μεταβλητη που περιεχει το καλυτερο SAD και μια αλλη για την θεση του block
-        best_sad = np.inf
-        best_sad_position = np.zeros((2), dtype=np.int32)
-
-        best_j = np.full(num_lams, np.inf)
-
-        best_j_position = np.zeros((num_lams, 2), dtype=np.int32)
-        
-        # Υπολογιζω το MVp
-        for m in range(num_lams):
-            if y > 0:
-                upper_block_MV = np.array([MV_y_TSS_RDO_lam[m, y - 1, x], MV_x_TSS_RDO_lam[m, y - 1, x]])
-            else:
-                upper_block_MV = np.array([0, 0])
-            
-            if x > 0:
-                left_block_MV = np.array([MV_y_TSS_RDO_lam[m, y, x - 1], MV_x_TSS_RDO_lam[m, y, x - 1]])
-            else:
-                left_block_MV = np.array([0, 0])
-            
-            if y > 0 and x < num_blocks_x - 1 :
-                upper_right_block_MV = np.array([MV_y_TSS_RDO_lam[m, y - 1, x + 1], MV_x_TSS_RDO_lam[m, y - 1, x + 1]])
-            else:
-                upper_right_block_MV = np.array([0, 0])
-        
-            MVp[m] = np.round(np.median([upper_right_block_MV, upper_block_MV, left_block_MV], axis=0)).astype(np.int32)
-        
-
-        # Λουπα για τα 3 βηματα του Three steps search για sad
-        for step in [16, 8, 4]:
-
-            # Αρχικοποιηση καλυτερης θεσης
-            best_dx = center_dx
-            best_dy = center_dy
-            best_sad = np.inf
-
-            # Εξεταση 9 θεσεων γυρω απο το κεντρο
-            for j_1 in [-1, 0, 1]:
-                for i in [-1, 0, 1]:
-
-                    # Υπολογισμος μετατοπησης καθε αξονα
-                    dx = center_dx + i * step
-                    dy = center_dy + j_1 * step
-                    
-
-                    # Περιορισμος στο παραθυρο +/-16
-                    if abs(dx) > search_range or abs(dy) > search_range:
-                        continue
-
-                    # Πραγματικες συντεταγμενες στο previous frame
+                    # Yπολογιζω τις πραγματικες συντεταγμενες 
                     previous_frame_block_coordinates_x = x * B + dx
                     previous_frame_block_coordinates_y = y * B + dy
-
-                    # Ελεγχος οριων frame
                     if (previous_frame_block_coordinates_y < 0 or previous_frame_block_coordinates_x < 0 or
                         previous_frame_block_coordinates_y + B > H or previous_frame_block_coordinates_x + B > W):
                         continue
 
-                    # Εξαγωγη υποψηφιου block
-                    previous_block_candidate = previous_frame[
-                        previous_frame_block_coordinates_y:previous_frame_block_coordinates_y + B,
-                        previous_frame_block_coordinates_x:previous_frame_block_coordinates_x + B
-                    ]
+                    # Υπολογιζω το block με το οποιο θα συγκρινω
+                    previous_block = previous_frame[previous_frame_block_coordinates_y:previous_frame_block_coordinates_y + B,
+                    previous_frame_block_coordinates_x : previous_frame_block_coordinates_x + B]
 
-                    # Υπολογισμος SAD
-                    sad = np.sum(
-                        np.abs(
-                            original_block.astype(np.int32) -
-                            previous_block_candidate.astype(np.int32)
-                        )
-                    )
-
+                    # Υπολογισμός SAD
+                    sad = np.sum(np.abs(original_block.astype(np.int32) - previous_block.astype(np.int32)))
                     sad_count += 1
 
-                    # Επιλογη καλυτερης θεσης στο τρεχον βημα
+                    #Συγκριση SAD
                     if sad < best_sad:
                         best_sad = sad
-                        best_dx = dx
-                        best_dy = dy
+                        best_sad_position[0] = dy
+                        best_sad_position[1] = dx
+
+
+                    # Υπολογισμος RDO , J = SAD + λ·R(MVD)
+                    
+                    MVD[1] = dx - MVp[1]
+                    
+                    if MVD[1] > 0 :
+                        k = 2 * MVD[1] - 1
+                    else :
+                        k = -2 * MVD[1]
+                    
+                    L_x = 2 * math.floor(math.log2(k + 1)) + 1
+                    
+                    
+                    RDO = L_x + L_y
+                    
+                    j = sad + lam * RDO
+                    
+                    
+                    
+                    if best_j > j:
+                        best_j = j
+                        best_j_position[0] = dy
+                        best_j_position[1] = dx
+
+
+
 
                     
 
 
-                # Νεο κεντρο για το επομενο βημα
-                center_dx = best_dx
-                center_dy = best_dy
+            # Αποθηκευω το Motion Vector για καθε block
+            MV_x_FS_SAD[y, x] =  best_sad_position[1]
+            MV_y_FS_SAD[y, x] = best_sad_position[0]
+            dx = MV_x_FS_SAD[y,x]
+            dy = MV_y_FS_SAD[y,x]
 
 
-        # Λουπα για τα 3 βηματα του Three steps search για ROD
-        for m in range(num_lams):
+            # Aντιστάθμιση κίνησης
+            predicted_frame_RDO[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
+
+            MV_x_FS_RDO[y, x] = best_j_position[1]
+            MV_y_FS_RDO[y, x] = best_j_position[0]
+            dx = MV_x_FS_RDO[y, x]
+            dy = MV_y_FS_RDO[y, x]
+                
+                
+
+
+   
+
+
+    if loop_counter < 5 :
+        print("Full Search\n\n\n")
+        
+
+
+                
+
+    # Three Step Search
+
+
+    # Blocks για υπολογισμο του RDO
+    upper_block_MV = np.zeros((2), dtype=np.int32)
+    left_block_MV = np.zeros((2), dtype=np.int32)
+    upper_right_block_MV = np.zeros((2), dtype=np.int32)
+    MVD = np.zeros((2), dtype=np.int32)
+
+
+    
+    best_j = np.inf
+    center_dx = 0
+    center_dy = 0
+    #  κεντρο 
+    center_dx_RDO = 0
+    center_dy_RDO = 0
+
+
+    # Σε αυτων τον πινακα θα αποθηκευουμε MV για καθε block 
+    MV_x_TSS_RDO = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
+    MV_y_TSS_RDO = np.zeros((num_blocks_y, num_blocks_x), dtype=np.int32)
+
+
+    sad_count = 0
+    predicted_frame_SAD = np.zeros((H, W), dtype=np.uint8)
+
+    # Επανάληψη σε όλα τα blocks του current frame
+    for y in range(num_blocks_y):
+        for x in range(num_blocks_x):
+            original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
+            center_dx = 0
+            center_dy = 0
+
+
+            # Αρχικοποιω μια μεταβλητη που περιεχει το καλυτερο SAD και μια αλλη για την θεση του block
+            best_sad = np.inf
+            best_sad_position = np.zeros((2), dtype=np.int32)
+
+            best_j = np.inf
+
+            best_j_position = np.zeros((1, 2), dtype=np.int32)
+            
+            # Υπολογιζω το MVp
+            if y > 0:
+                upper_block_MV = np.array([MV_y_TSS_RDO[y - 1, x], MV_x_TSS_RDO[y - 1, x]])
+            else:
+                upper_block_MV = np.array([0, 0])
+            
+            if x > 0:
+                left_block_MV = np.array([MV_y_TSS_RDO[y, x - 1], MV_x_TSS_RDO[y, x - 1]])
+            else:
+                left_block_MV = np.array([0, 0])
+            
+            if y > 0 and x < num_blocks_x - 1 :
+                upper_right_block_MV = np.array([MV_y_TSS_RDO[y - 1, x + 1], MV_x_TSS_RDO[y - 1, x + 1]])
+            else:
+                upper_right_block_MV = np.array([0, 0])
+        
+            MVp = np.round(np.median([upper_right_block_MV, upper_block_MV, left_block_MV], axis=0)).astype(np.int32)
+            
+
+            # Λουπα για τα 3 βηματα του Three steps search για ROD
+            
 
             for step in [16, 8, 4]:
 
                 best_j_step = np.inf
-                best_dx_step = center_dx_RDO[m]
-                best_dy_step = center_dy_RDO[m]
+                best_dx_step = center_dx_RDO
+                best_dy_step = center_dy_RDO
 
                 for j_1 in [-1, 0, 1]:
                     for i in [-1, 0, 1]:
 
 
                         # Υπολογισμος μετατοπησης καθε αξονα
-                        dx = center_dx_RDO[m] + i * step
-                        dy = center_dy_RDO[m] + j_1 * step
+                        dx = center_dx_RDO + i * step
+                        dy = center_dy_RDO + j_1 * step
                         
                         
                         # Περιορισμος στο παραθυρο +/-16
@@ -584,29 +506,29 @@ for y in range(num_blocks_y):
                             )
                         )
                         # Υπολογισμος MVD και RDO
-                        MVD[m, 0] = dy - MVp[m,0]
+                        MVD[0] = dy - MVp[0]
                         
-                        if MVD[m, 0] > 0 :
-                            k = 2 * MVD[m, 0] - 1
+                        if MVD[0] > 0 :
+                            k = 2 * MVD[0] - 1
                         else :
-                            k = -2 * MVD[m, 0]
+                            k = -2 * MVD[0]
                         
-                        L_y[m] = 2 * math.floor(math.log2(k + 1)) + 1
+                        L_y = 2 * math.floor(math.log2(k + 1)) + 1
                         
                         # Υπολογισμος RDO , J = SAD + λ·R(MVD)
-                        MVD[m, 1] = dx - MVp[m ,1]
+                        MVD[1] = dx - MVp[1]
                         
-                        if MVD[m, 1] > 0 :
-                            k = 2 * MVD[m, 1] - 1
+                        if MVD[1] > 0 :
+                            k = 2 * MVD[1] - 1
                         else :
-                            k = -2 * MVD[m, 1]
+                            k = -2 * MVD[1]
                         
-                        L_x[m] = 2 * math.floor(math.log2(k + 1)) + 1
+                        L_x = 2 * math.floor(math.log2(k + 1)) + 1
                         
                         
-                        RDO = L_x[m] + L_y[m]
+                        RDO = L_x + L_y
 
-                        j = sad + lam_array[m] * RDO
+                        j = sad + lam * RDO
 
                         if j < best_j_step:
                             best_j_step = j
@@ -614,54 +536,26 @@ for y in range(num_blocks_y):
                             best_dy_step = dy
 
                 # Νεο κεντρο για το επομενο βημα
-                center_dx_RDO[m] = best_dx_step
-                center_dy_RDO[m] = best_dy_step
-
-        
-                       
+                center_dx_RDO = best_dx_step
+                center_dy_RDO = best_dy_step
 
             
-            
+                        
 
+                
 
-        # Αποθηκευση τελικου Motion Vector
-        MV_x_TSS_SAD[y, x] = center_dx
-        MV_y_TSS_SAD[y, x] = center_dy
-        dx = MV_x_TSS_SAD[y,x]
-        dy = MV_y_TSS_SAD[y,x]
-
-
-        # Aντιστάθμιση κίνησης
-        predicted_frame_SAD[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
-
-        for m in range(num_lams):
-            MV_x_TSS_RDO_lam[m, y, x] = center_dx_RDO[m]
-            MV_y_TSS_RDO_lam[m, y, x] = center_dy_RDO[m]
-            dx = MV_x_TSS_RDO_lam[m, y, x]
-            dy = MV_y_TSS_RDO_lam[m, y, x]
+            MV_x_TSS_RDO[y, x] = center_dx_RDO
+            MV_y_TSS_RDO[y, x] = center_dy_RDO
+            dx = MV_x_TSS_RDO[y, x]
+            dy = MV_y_TSS_RDO[y, x]
             
             # Aντιστάθμιση κίνησης
-            predicted_frame_RDO[m, y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
-         
+            predicted_frame_RDO[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
+            
 
-
-
-# Υπολογησμος PSNR για three step search
-mse = np.mean((original_current_frame.astype(np.float64) -predicted_frame_SAD.astype(np.float64)) ** 2)
-if mse == 0:
-    psnr_TSS = math.inf
-else:
-    psnr_TSS = 10.0 * np.log10((255.0 ** 2) / mse)
-
-
-
-
-# Τελος μετρhσης χρονου για Three Step Search
-elapsed = time.perf_counter() - start
-print("Three Step Search\n\n\n")
-print("The time Three Step Search needed to finish is :", elapsed, "seconds\n\n")
-print("The amount of times the Three Step Search calculated SAD : ", sad_count, "\n\n")
-print("The PSNR for Three Step Search is :", psnr_TSS, "\n\n")
+    if loop_counter < 5:
+        print("Three Step Search\n\n\n")
+   
 
 
 
