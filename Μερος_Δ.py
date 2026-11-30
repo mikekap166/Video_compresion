@@ -67,7 +67,7 @@ prediction_map = np.zeros((H//4, W//4), dtype='<U10')
 
 # Αρχηκοποιηση ενεργειας
 residuals_energy = 0
-original_frame_energy = 0
+original_block_energy = 0
 centered_frame_energy = 0
 centered_block = np.zeros((4,4), dtype=np.int32)
 
@@ -172,10 +172,10 @@ for y in range(0, H, B):
         if print_counter < 5:
             print_counter += 1
             # Μετρήσεις ενέργειας
-            original_frame_energy += np.sum(original_block.astype(np.int32) ** 2)
+            original_block_energy = np.sum(original_block.astype(np.int32) ** 2)
             residuals_energy = np.sum(residual ** 2)
             dct_energy = np.sum(dct ** 2)
-            mean_value = np.mean(original_block)
+            
             
             # Υπολογισμος ενέργεια των συντελεστων DCT
             zigzag_energy = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
@@ -208,11 +208,11 @@ reconstructed_frames_array[frame_pointer] = reconstructed_frame
 # λ values
 
 lam = 12
-
-
+print_counter = 0
+print("Inter prediction\n\n")
 for i_1 in range(10) :
-    print("Loop counter", i_1)
-    loop_counter = 0
+    print("Loop counter", i_1, "\n\n")
+    
     
     frame_pointer += 1
     best_j_position = np.zeros(2, dtype=np.int32)
@@ -262,152 +262,23 @@ for i_1 in range(10) :
     previous_frame_block_coordinates_x = 0
     previous_frame_block_coordinates_y = 0
 
-    # Αρχη μετρηση χρονου για full search
-    start = time.perf_counter()
+    
 
-
-    # FULL SEARCH
-
-
-    # Επανάληψη σε όλα τα blocks του current frame
-    for y in range(num_blocks_y):
-        for x in range(num_blocks_x):
-            original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
-            # Αρχικοποιω μια μεταβλητη που περιεχει το καλυτερο SAD και μια αλλη για την θεση του block
-            best_sad = np.inf
-            best_sad_position = np.zeros((2), dtype=np.int32)
-            best_j = np.inf
-            # Υπολογιζω το MVp
-            if y > 0:
-                upper_block_MV = np.array([MV_y_FS_RDO[y - 1, x], MV_x_FS_RDO[y - 1, x]])
-            else:
-                upper_block_MV = np.array([0, 0])
-            
-            if x > 0:
-                left_block_MV = np.array([MV_y_FS_RDO[y, x - 1], MV_x_FS_RDO[y, x - 1]])
-            else:
-                left_block_MV = np.array([0, 0])
-            
-            if y > 0 and x < num_blocks_x - 1 :
-                upper_right_block_MV = np.array([MV_y_FS_RDO[y - 1, x + 1], MV_x_FS_RDO[y - 1, x + 1]])
-            else:
-                upper_right_block_MV = np.array([0, 0]) 
-
-
-            
-            MVp = np.round(np.median([upper_right_block_MV, upper_block_MV, left_block_MV], axis=0)).astype(np.int32)
-            
-
-            
-
-
-            
-
-
-    # Εξέταση όλων των πιθανών μετατοπίσεων του block του οποιου εξεταζουμε
-            for dy in range(-search_range, search_range + 1):
-
-
-                MVD[0] = dy - MVp[0]
-                
-                if MVD[0] > 0 :
-                    k = 2 * MVD[0] - 1
-                else :
-                    k = -2 * MVD[0]
-                
-                L_y = 2 * math.floor(math.log2(k + 1)) + 1
-                
-
-                for dx in range(-search_range, search_range + 1):
-
-                    # Yπολογιζω τις πραγματικες συντεταγμενες 
-                    previous_frame_block_coordinates_x = x * B + dx
-                    previous_frame_block_coordinates_y = y * B + dy
-                    if (previous_frame_block_coordinates_y < 0 or previous_frame_block_coordinates_x < 0 or
-                        previous_frame_block_coordinates_y + B > H or previous_frame_block_coordinates_x + B > W):
-                        continue
-
-                    # Υπολογιζω το block με το οποιο θα συγκρινω
-                    previous_block = previous_frame[previous_frame_block_coordinates_y:previous_frame_block_coordinates_y + B,
-                    previous_frame_block_coordinates_x : previous_frame_block_coordinates_x + B]
-
-                    # Υπολογισμός SAD
-                    sad = np.sum(np.abs(original_block.astype(np.int32) - previous_block.astype(np.int32)))
-                    sad_count += 1
-
-                    #Συγκριση SAD
-                    if sad < best_sad:
-                        best_sad = sad
-                        best_sad_position[0] = dy
-                        best_sad_position[1] = dx
-
-
-                    # Υπολογισμος RDO , J = SAD + λ·R(MVD)
-                    
-                    MVD[1] = dx - MVp[1]
-                    
-                    if MVD[1] > 0 :
-                        k = 2 * MVD[1] - 1
-                    else :
-                        k = -2 * MVD[1]
-                    
-                    L_x = 2 * math.floor(math.log2(k + 1)) + 1
-                    
-                    
-                    RDO = L_x + L_y
-                    
-                    j = sad + lam * RDO
-                    
-                    
-                    
-                    if best_j > j:
-                        best_j = j
-                        best_j_position[0] = dy
-                        best_j_position[1] = dx
-
-
-
-
-                    
-
-
-            # Αποθηκευω το Motion Vector για καθε block
-            MV_x_FS_SAD[y, x] =  best_sad_position[1]
-            MV_y_FS_SAD[y, x] = best_sad_position[0]
-            dx = MV_x_FS_SAD[y,x]
-            dy = MV_y_FS_SAD[y,x]
-
-
-            # Aντιστάθμιση κίνησης
-            predicted_frame_RDO[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
-
-            MV_x_FS_RDO[y, x] = best_j_position[1]
-            MV_y_FS_RDO[y, x] = best_j_position[0]
-            dx = MV_x_FS_RDO[y, x]
-            dy = MV_y_FS_RDO[y, x]
-                
-                
-
-
-   
-
-
-    if loop_counter < 5 :
-        print("Full Search\n\n\n")
-        
+    
 
 
                 
 
     # Three Step Search
 
-
+   
     # Blocks για υπολογισμο του RDO
     upper_block_MV = np.zeros((2), dtype=np.int32)
     left_block_MV = np.zeros((2), dtype=np.int32)
     upper_right_block_MV = np.zeros((2), dtype=np.int32)
     MVD = np.zeros((2), dtype=np.int32)
 
+    dct_TSS = np.zeros((16, 16), dtype=np.float128)
 
     
     best_j = np.inf
@@ -425,6 +296,11 @@ for i_1 in range(10) :
 
     sad_count = 0
     predicted_frame_SAD = np.zeros((H, W), dtype=np.uint8)
+
+
+    residuals_energy = 0
+    original_frame_energy = 0
+    dct_energy = 0
 
     # Επανάληψη σε όλα τα blocks του current frame
     for y in range(num_blocks_y):
@@ -551,12 +427,88 @@ for i_1 in range(10) :
             
             # Aντιστάθμιση κίνησης
             predicted_frame_RDO[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
+
+
+            # Μερος Δ DCT
+            residual = original_block.astype(np.int32) - predicted_frame_RDO[y * B:y * B + B, x * B:x * B + B]
             
+            # λουπα για τον υπολογισμο των 4ρων 4χ4 block DCT απο το 16Χ16 block που ειναι το residual
+            A = DCT.create_DCT_matrix()
+            for y_1 in range(0, B, 4):
+                for x_1 in range(0, B, 4):
+                    residual_4x4 = residual[y_1 : y_1 + 4, x_1 : x_1 + 4]
+                    dct_4X4 = A @ residual_4x4 @ A.T
+                    dct_TSS[y_1 : y_1 + 4, x_1 : x_1 + 4] = dct_4X4
 
-    if loop_counter < 5:
-        print("Three Step Search\n\n\n")
-   
+                
+                
 
+            
+            if print_counter < 5:
+
+                print("Three Step Search\n\n\n")
+                print_counter += 1
+                # Μετρήσεις ενέργειας
+                original_frame_energy = np.sum(original_block.astype(np.int32) ** 2)
+                residuals_energy = np.sum(residual ** 2)
+                dct_energy = np.sum(dct_TSS ** 2)
+                
+                
+
+
+                energy_first4_original = 0
+                energy_total_original = 0
+
+                energy_first4_residual = 0
+                energy_total_residual = 0
+
+                # Εξετάζουμε τα δεκαέξι blocks 4x4
+                for y_1 in range(0, B, 4):
+                    for x_1 in range(0, B, 4):
+
+                        # Original block 4x4
+                        original_4x4 = original_block[
+                            y_1:y_1+4, x_1:x_1+4
+                        ].astype(np.float64)
+
+                        dct_original = A @ original_4x4 @ A.T
+
+                        zigzag_original = np.array([
+                            dct_original[i, j] ** 2
+                            for i, j in zigzag_positions
+                        ])
+
+                        energy_first4_original += np.sum(zigzag_original[:4])
+                        energy_total_original += np.sum(zigzag_original)
+
+                        # Residual block 4x4
+                        dct_residual = dct_TSS[
+                            y_1:y_1+4, x_1:x_1+4
+                        ]
+
+                        zigzag_residual = np.array([
+                            dct_residual[i, j] ** 2
+                            for i, j in zigzag_positions
+                        ])
+
+                        energy_first4_residual += np.sum(zigzag_residual[:4])
+                        energy_total_residual += np.sum(zigzag_residual)
+
+                percentage_original = (
+                    energy_first4_original / energy_total_original
+                ) * 100
+
+                percentage_residual = (
+                    energy_first4_residual / energy_total_residual
+                ) * 100
+
+                print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 1 with dct of the original frame is :", percentage_original, "\n\n")
+             
+
+                print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 1 with dct of the original frame is :", percentage_residual, "\n\n")
+
+                print("Residual energy:", np.sum(residual.astype(np.float64) ** 2))
+                print("DCT energy:", np.sum(dct_TSS.astype(np.float64) ** 2))
 
 
 
