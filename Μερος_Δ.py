@@ -4,11 +4,9 @@ import math
 import time
 import matplotlib.pyplot as plt
 import DCT
-# Μέρος Α
-
-#   Α1
 
 
+Qstep = [ 4, 8, 16, 32]
 W, H = 352, 288  # Βασικές παραμέτροι της εικόνας (CIF)
 frame_size_4_2_0 = int(1.5 * W * H)# 152.064 bytes για YUV 4:2:0
 frame_size_4_2_2 = int(2 * W * H)  # 202.752  bytes για YUV 4:2:2
@@ -35,7 +33,6 @@ number_of_blocks = (W * H) // 16
 
 B = 4 # Block size
 DCT_BLOCK_SIZE = 4
-Qstep = 8 # Tο βήμα του προσωρινού κβαντιστή
 
 # Frames και blocks της original εικονας τα οποια χρησιμοποιουμαι για να υπολογησουμε το SAD
 original_current_frame = frames[0]
@@ -43,7 +40,7 @@ original_block = np.zeros((4, 4), dtype=np.uint8)
 
 # Ειναι Frames και blocks τα οποια περιεχουν τα ανακατασκευασμενα bytes της εικονας απο πρωιγουμενα frames και blocks τα οποια εχει υπολογησει ο προσωρινός κβαντιστής
 reconstructed_frames_array = np.zeros((num_frames,  H, W), dtype=np.uint8)
-reconstructed_frame = np.zeros((H, W), dtype=np.uint8)
+reconstructed_frame_all_Qstep = np.zeros((len(Qstep), H, W), dtype=np.uint8)
 reconstructed_block = np.zeros((4, 4), dtype=np.uint8)
 
 # Εδω ειναι οι block τα οποια προβλεψαν οι διαφορες μεθοδοι για intra προβλεψη 
@@ -103,23 +100,23 @@ for y in range(0, H, B):
         if y == 0:
             Vertical_predicted_block[:B, :B] = 128
         else:
-            Vertical_predicted_block[:B, :B] = reconstructed_frame[y-1, x:x+B]
+            Vertical_predicted_block[:B, :B] = reconstructed_frame_all_Qstep[2, y-1, x:x+B]
 
         # mode : Horizontal
         if x == 0:
             Horizontal_predicted_block[:B, :B] = 128
         else:
-            Horizontal_predicted_block[:B, :B] = reconstructed_frame[y:y+B, x-1].reshape(B, 1)
+            Horizontal_predicted_block[:B, :B] = reconstructed_frame_all_Qstep[2, y:y+B, x-1].reshape(B, 1)
 
         # mode : DC
         if y == 0:
             top = out_of_bounds.astype(np.int32)
         else: 
-            top = reconstructed_frame[y-1, x:x+B].astype(np.int32)
+            top = reconstructed_frame_all_Qstep[2, y-1, x:x+B].astype(np.int32)
         if x == 0:
             left = out_of_bounds.astype(np.int32) 
         else:
-            left = reconstructed_frame[y:y+B, x-1].astype(np.int32)
+            left = reconstructed_frame_all_Qstep[2, y:y+B, x-1].astype(np.int32)
 
         # Ενώνουμε τους 4 πάνω και τους 4 αριστερούς γείτονες
         DC = np.mean(np.concatenate((top, left)))
@@ -158,16 +155,31 @@ for y in range(0, H, B):
         
 
         # Reconstructed_frame, προσορινος κβαντιστης
-        residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
-        K_residual = Qstep * np.sign(residual/Qstep) * np.floor(np.abs(residual/Qstep) + 0.5)
-        reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + K_residual,0,255).astype(np.uint8)
-        reconstructed_frame[y:y+4, x:x+4] = reconstructed_block
+        #residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
+        #K_residual = Qstep * np.sign(residual/Qstep) * np.floor(np.abs(residual/Qstep) + 0.5)
+        #reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + K_residual,0,255).astype(np.uint8)
+        # reconstructed_frame[y:y+4, x:x+4] = reconstructed_block
+
+        
+
+
 
         # Μερος Δ DCT
 
+        residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
+
         A = DCT.create_DCT_matrix()
         dct = A @ residual @ A.T
-
+        
+        # Reconstructed_frame, ΚΒΑΝΤΟΠΟΙΗΣΗ
+        for q in range(len(Qstep)):
+            K_residual = np.sign(dct/Qstep[q]) * np.floor(np.abs(dct/Qstep[q]) + 0.5)
+            dequantized_dct = K_residual * Qstep[q]
+            reconstructed_residual = A.T @ dequantized_dct @ A
+            reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + reconstructed_residual,0,255).astype(np.uint8)
+            reconstructed_frame_all_Qstep[q, y:y+4, x:x+4] = reconstructed_block
+        
+        
 
         if print_counter < 5:
             print_counter += 1
@@ -181,15 +193,15 @@ for y in range(0, H, B):
             zigzag_energy = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
             
             dct_original = A @ original_block[0:4] @ A.T
-            zigzag_energy_original = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
-            dct_energy_original = np.sum(dct ** 2)
+            zigzag_energy_original = np.array([dct_original[i, j] ** 2 for i, j in zigzag_positions])
+            dct_energy_original = np.sum(dct_original ** 2)
             print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the original frame is :", (np.sum(zigzag_energy_original[:4]) / dct_energy_original) * 100, "\n\n")
             
             print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the residual is :", (np.sum(zigzag_energy[:4]) / dct_energy) * 100, "\n\n")
             
             print("Residual energy :", residuals_energy,"DCT energy :", dct_energy ,"\n\n")
 
-reconstructed_frames_array[frame_pointer] = reconstructed_frame
+reconstructed_frames_array[frame_pointer] = reconstructed_frame_all_Qstep[2]
 
 
 
@@ -217,7 +229,7 @@ for i_1 in range(10) :
     frame_pointer += 1
     best_j_position = np.zeros(2, dtype=np.int32)
     predicted_frame_RDO = np.zeros((H, W), dtype=np.uint8)
-    reconstructed_frame = np.zeros((H, W), dtype=np.uint8)
+    reconstructed_frame_all_Qstep = np.zeros((len(Qstep), H, W), dtype=np.uint8)
     B = 16
 
 
@@ -301,10 +313,10 @@ for i_1 in range(10) :
     residuals_energy = 0
     original_frame_energy = 0
     dct_energy = 0
-
     # Επανάληψη σε όλα τα blocks του current frame
     for y in range(num_blocks_y):
         for x in range(num_blocks_x):
+            reconstructed_block = np.zeros((len(Qstep), B, B), dtype=np.int32)
             original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
             center_dx = 0
             center_dy = 0
@@ -444,69 +456,106 @@ for i_1 in range(10) :
                 
 
             
-            if print_counter < 5:
+            
 
+
+            # Reconstructed_frame, ΚΒΑΝΤΟΠΟΙΗΣΗ
+            for q in range(len(Qstep)):
+                K_residual = np.sign(dct_TSS/Qstep[q]) * np.floor(np.abs(dct_TSS/Qstep[q]) + 0.5)
+                dequantized_dct_TSS = K_residual * Qstep[q]
+                reconstructed_residual = np.zeros((B, B), dtype=np.float64)
+                
+                for y_1 in range(0, B, 4):
+                    for x_1 in range(0, B, 4):
+                        K_residual_4x4 = dequantized_dct_TSS[y_1 : y_1 + 4, x_1 : x_1 + 4]
+                        reconstructed_residual_4X4 = A.T @ K_residual_4x4 @ A
+                        reconstructed_residual[y_1 : y_1 + 4, x_1 : x_1 + 4] = reconstructed_residual_4X4
+
+
+                # Μετατροπή του reconstructed residual σε ακέραιες τιμές
+                reconstructed_residual = np.rint(
+                    reconstructed_residual
+                ).astype(np.int32)
+
+                # Προσθήκη του reconstructed residual στο predicted block
+                reconstructed_block[q] = np.clip(
+                    predicted_frame_RDO[y * B : y * B + B, x * B : x * B + B].astype(np.int32) + reconstructed_residual,
+                    0,
+                    255
+                ).astype(np.uint8)
+
+
+                # Αποθήκευση στο reconstructed frame του αντίστοιχου Qstep
+                reconstructed_frame_all_Qstep[
+                    q,
+                    y * B : y * B + B,
+                    x * B : x * B + B
+                ] = reconstructed_block[q]
+
+
+            if print_counter < 5:
+        
                 print("Three Step Search\n\n\n")
                 print_counter += 1
                 # Μετρήσεις ενέργειας
                 original_frame_energy = np.sum(original_block.astype(np.int32) ** 2)
                 residuals_energy = np.sum(residual ** 2)
                 dct_energy = np.sum(dct_TSS ** 2)
-                
-                
-
-
+        
+        
+        
+        
                 energy_first4_original = 0
                 energy_total_original = 0
-
+        
                 energy_first4_residual = 0
                 energy_total_residual = 0
-
+        
                 # Εξετάζουμε τα δεκαέξι blocks 4x4
                 for y_1 in range(0, B, 4):
                     for x_1 in range(0, B, 4):
-
+        
                         # Original block 4x4
                         original_4x4 = original_block[
                             y_1:y_1+4, x_1:x_1+4
                         ].astype(np.float64)
-
+        
                         dct_original = A @ original_4x4 @ A.T
-
+        
                         zigzag_original = np.array([
                             dct_original[i, j] ** 2
                             for i, j in zigzag_positions
                         ])
-
+        
                         energy_first4_original += np.sum(zigzag_original[:4])
                         energy_total_original += np.sum(zigzag_original)
-
+        
                         # Residual block 4x4
                         dct_residual = dct_TSS[
                             y_1:y_1+4, x_1:x_1+4
                         ]
-
+        
                         zigzag_residual = np.array([
                             dct_residual[i, j] ** 2
                             for i, j in zigzag_positions
                         ])
-
+        
                         energy_first4_residual += np.sum(zigzag_residual[:4])
                         energy_total_residual += np.sum(zigzag_residual)
-
+        
                 percentage_original = (
                     energy_first4_original / energy_total_original
                 ) * 100
-
+        
                 percentage_residual = (
                     energy_first4_residual / energy_total_residual
                 ) * 100
-
+        
                 print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 1 with dct of the original frame is :", percentage_original, "\n\n")
-             
-
+        
+        
                 print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 1 with dct of the original frame is :", percentage_residual, "\n\n")
-
+        
                 print("Residual energy:", np.sum(residual.astype(np.float64) ** 2))
                 print("DCT energy:", np.sum(dct_TSS.astype(np.float64) ** 2))
 
