@@ -154,7 +154,7 @@ for y in range(0, H, B):
         A = DCT.create_DCT_matrix()
         dct = A @ residual @ A.T
         zigzag_ = np.array([
-            block[i, j] ** 2
+            dct[i, j] ** 2
             for i, j in zigzag_positions
         ])
         triples_intra.append(Run_Level_Last.run_level_last(zigzag_))
@@ -207,7 +207,7 @@ reconstructed_frames_array[frame_pointer] = reconstructed_frame_all_Qstep[2]
 
 
 # λ values
-run_level_last_all_Qstep = []
+run_level_last_all_Qstep = [[] for _ in Qstep]
 triples = []
 lam = 12
 print_counter = 0
@@ -306,7 +306,7 @@ for i_1 in range(10) :
     # Επανάληψη σε όλα τα blocks του current frame
     for y in range(num_blocks_y):
         for x in range(num_blocks_x):
-            run_level_last_all_Qstep.clear()
+            run_level_last_all_Qstep = [[] for _ in Qstep]
             reconstructed_block = np.zeros((len(Qstep), B, B), dtype=np.int32)
             original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
             center_dx = 0
@@ -455,13 +455,14 @@ for i_1 in range(10) :
                 K_residual = np.sign(dct_TSS/Qstep[q]) * np.floor(np.abs(dct_TSS/Qstep[q]) + 0.5)
                 dequantized_dct_TSS = K_residual * Qstep[q]
                 reconstructed_residual = np.zeros((B, B), dtype=np.float64)
+                triples = []
                 # ZIG ZAG
                 for y in range(0, B, 4):
                     for x in range(0, B, 4):
     
                         block = K_residual[y:y+4, x:x+4]
                         zigzag_All_Qstep = np.array([
-                            block[i, j] ** 2
+                            block[i, j] 
                             for i, j in zigzag_positions
                         ])
 
