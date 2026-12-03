@@ -1,9 +1,10 @@
 import numpy as np
 from scipy.ndimage import zoom
 import math
-import time
 import matplotlib.pyplot as plt
 import DCT
+import Run_Level_Last
+from collections import Counter
 
 
 Qstep = [ 4, 8, 16, 32]
@@ -73,7 +74,7 @@ Worst_original_block = np.zeros((4,4), dtype=np.uint8)
 Worst_original_block_position = np.zeros((2), dtype=np.int32)
 Worst_original_block_predictions = {"Vertical": np.zeros((4, 4), dtype=np.uint8),"Horizontal": np.zeros((4, 4), dtype=np.uint8),"DC": np.zeros((4, 4), dtype=np.uint8)}
 worst_sad_frame = 0
-
+triples_intra = []
 
 zigzag_energy = np.zeros((4,4), dtype=np.int32)
 
@@ -132,17 +133,6 @@ for y in range(0, H, B):
 
         best_mode = min(sads, key=sads.get)
         prediction_map[y // 4, x // 4] = best_mode
-
-
-        # Ευρεση χειροτερου prediction
-        worst_sad = max(sad_DC, sad_horizontal, sad_vertical)
-        if worst_sad > worst_sad_frame :
-            Worst_original_block = original_block
-            Worst_original_block_position[:] = y, x
-            Worst_original_block_predictions["Vertical"] = Vertical_predicted_block
-            Worst_original_block_predictions["Horizontal"] = Horizontal_predicted_block
-            Worst_original_block_predictions["DC"] = DC_predicted_block
-
         
 
         # Predicted_frame
@@ -153,23 +143,21 @@ for y in range(0, H, B):
         else :
             predicted_frame[y:y+B, x:x+B] = DC_predicted_block
         
-
-        # Reconstructed_frame, προσορινος κβαντιστης
-        #residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
-        #K_residual = Qstep * np.sign(residual/Qstep) * np.floor(np.abs(residual/Qstep) + 0.5)
-        #reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + K_residual,0,255).astype(np.uint8)
-        # reconstructed_frame[y:y+4, x:x+4] = reconstructed_block
-
         
 
 
 
-        # Μερος Δ DCT
+        # Μερος Δ DCT, κβαντοποιηση, run level
 
         residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
 
         A = DCT.create_DCT_matrix()
         dct = A @ residual @ A.T
+        zigzag_ = np.array([
+            block[i, j] ** 2
+            for i, j in zigzag_positions
+        ])
+        triples_intra.append(Run_Level_Last.run_level_last(zigzag_))
         
         # Reconstructed_frame, ΚΒΑΝΤΟΠΟΙΗΣΗ
         for q in range(len(Qstep)):
@@ -178,6 +166,7 @@ for y in range(0, H, B):
             reconstructed_residual = A.T @ dequantized_dct @ A
             reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + reconstructed_residual,0,255).astype(np.uint8)
             reconstructed_frame_all_Qstep[q, y:y+4, x:x+4] = reconstructed_block
+
         
         
 
@@ -218,14 +207,15 @@ reconstructed_frames_array[frame_pointer] = reconstructed_frame_all_Qstep[2]
 
 
 # λ values
-
+run_level_last_all_Qstep = []
+triples = []
 lam = 12
 print_counter = 0
 print("Inter prediction\n\n")
 for i_1 in range(10) :
     print("Loop counter", i_1, "\n\n")
     
-    
+    zigzag_All_Qstep = np.zeros((4, 4), dtype=np.int32)
     frame_pointer += 1
     best_j_position = np.zeros(2, dtype=np.int32)
     predicted_frame_RDO = np.zeros((H, W), dtype=np.uint8)
@@ -316,6 +306,7 @@ for i_1 in range(10) :
     # Επανάληψη σε όλα τα blocks του current frame
     for y in range(num_blocks_y):
         for x in range(num_blocks_x):
+            run_level_last_all_Qstep.clear()
             reconstructed_block = np.zeros((len(Qstep), B, B), dtype=np.int32)
             original_block = original_current_frame[y * B : y * B + B, x * B : x * B + B]
             center_dx = 0
@@ -459,12 +450,34 @@ for i_1 in range(10) :
             
 
 
-            # Reconstructed_frame, ΚΒΑΝΤΟΠΟΙΗΣΗ
+            #  ΚΒΑΝΤΟΠΟΙΗΣΗ
             for q in range(len(Qstep)):
                 K_residual = np.sign(dct_TSS/Qstep[q]) * np.floor(np.abs(dct_TSS/Qstep[q]) + 0.5)
                 dequantized_dct_TSS = K_residual * Qstep[q]
                 reconstructed_residual = np.zeros((B, B), dtype=np.float64)
-                
+                # ZIG ZAG
+                for y in range(0, B, 4):
+                    for x in range(0, B, 4):
+    
+                        block = K_residual[y:y+4, x:x+4]
+                        zigzag_All_Qstep = np.array([
+                            block[i, j] ** 2
+                            for i, j in zigzag_positions
+                        ])
+
+                        triples.append(Run_Level_Last.run_level_last(zigzag_All_Qstep))
+                run_level_last_all_Qstep[q].append(triples)
+
+                        
+                        
+
+            
+            
+            
+            
+
+
+            # Reconstructed_frame
                 for y_1 in range(0, B, 4):
                     for x_1 in range(0, B, 4):
                         K_residual_4x4 = dequantized_dct_TSS[y_1 : y_1 + 4, x_1 : x_1 + 4]
