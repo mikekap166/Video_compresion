@@ -95,6 +95,13 @@ zigzag_positions = [
     (3,3)
 ]
 
+# αρχικοποιησεις για τα bits που θα χριαστουν να σταλουν
+num_encoded_frames = 11  # Frame 0 έως Frame 10
+
+bits_triple = np.zeros((len(Qstep), num_encoded_frames), dtype=np.int64)
+bits_cbf   = np.zeros((len(Qstep), num_encoded_frames), dtype=np.int64)
+bits_intra  = np.zeros((len(Qstep), num_encoded_frames), dtype=np.int64)
+bits_intre_mvd   = np.zeros((len(Qstep), num_encoded_frames), dtype=np.int64)
 
 frame_pointer = 0
 print_counter = 0
@@ -102,76 +109,81 @@ print_counter_2 = 0
 # Frame 0
 # Intra 4X4 
 print("\n\n Intra prediction of the first frame\n\n")
-for y in range(0, H, B):
-    for x in range(0, W, B):
-        
-        # mode : vertical
-        original_block = original_current_frame[y:y+4, x:x+4]
-        if y == 0:
-            Vertical_predicted_block[:B, :B] = 128
-        else:
-            Vertical_predicted_block[:B, :B] = reconstructed_frame_all_Qstep[2, y-1, x:x+B]
+# λουπα για καθε Qstep
+for q in range(len(Qstep)):
+    # λουπα για την προβλεψη καθε block ενως frame 
+    for y in range(0, H, B):
+        for x in range(0, W, B):
+            
+            # mode : vertical
+            original_block = original_current_frame[y:y+4, x:x+4]
+            if y == 0:
+                Vertical_predicted_block[:B, :B] = 128
+            else:
+                Vertical_predicted_block[:B, :B] = reconstructed_frame_all_Qstep[q, y-1, x:x+B]
 
-        # mode : Horizontal
-        if x == 0:
-            Horizontal_predicted_block[:B, :B] = 128
-        else:
-            Horizontal_predicted_block[:B, :B] = reconstructed_frame_all_Qstep[2, y:y+B, x-1].reshape(B, 1)
+            # mode : Horizontal
+            if x == 0:
+                Horizontal_predicted_block[:B, :B] = 128
+            else:
+                Horizontal_predicted_block[:B, :B] = reconstructed_frame_all_Qstep[q, y:y+B, x-1].reshape(B, 1)
 
-        # mode : DC
-        if y == 0:
-            top = out_of_bounds.astype(np.int32)
-        else: 
-            top = reconstructed_frame_all_Qstep[2, y-1, x:x+B].astype(np.int32)
-        if x == 0:
-            left = out_of_bounds.astype(np.int32) 
-        else:
-            left = reconstructed_frame_all_Qstep[2, y:y+B, x-1].astype(np.int32)
+            # mode : DC
+            if y == 0:
+                top = out_of_bounds.astype(np.int32)
+            else: 
+                top = reconstructed_frame_all_Qstep[q, y-1, x:x+B].astype(np.int32)
+            if x == 0:
+                left = out_of_bounds.astype(np.int32) 
+            else:
+                left = reconstructed_frame_all_Qstep[q, y:y+B, x-1].astype(np.int32)
 
-        # Ενώνουμε τους 4 πάνω και τους 4 αριστερούς γείτονες
-        DC = np.mean(np.concatenate((top, left)))
-        DC_predicted_block[:B, :B] = DC.astype(np.uint8)
-        
-        
-        
-        # SAD
-        sad_vertical = np.sum(np.abs(original_block.astype(np.int32) - Vertical_predicted_block.astype(np.int32)))
-        sad_horizontal = np.sum(np.abs(original_block.astype(np.int32) - Horizontal_predicted_block.astype(np.int32)))
-        sad_DC = np.sum(np.abs(original_block.astype(np.int32) - DC_predicted_block.astype(np.int32)))
-        sads = {"Vertical": sad_vertical,"Horizontal": sad_horizontal,"DC": sad_DC}
+            # Ενώνουμε τους 4 πάνω και τους 4 αριστερούς γείτονες
+            DC = np.mean(np.concatenate((top, left)))
+            DC_predicted_block[:B, :B] = DC.astype(np.uint8)
+            
+            
+            
+            # SAD
+            sad_vertical = np.sum(np.abs(original_block.astype(np.int32) - Vertical_predicted_block.astype(np.int32)))
+            sad_horizontal = np.sum(np.abs(original_block.astype(np.int32) - Horizontal_predicted_block.astype(np.int32)))
+            sad_DC = np.sum(np.abs(original_block.astype(np.int32) - DC_predicted_block.astype(np.int32)))
+            sads = {"Vertical": sad_vertical,"Horizontal": sad_horizontal,"DC": sad_DC}
 
-        best_mode = min(sads, key=sads.get)
-        prediction_map[y // 4, x // 4] = best_mode
-        
+            best_mode = min(sads, key=sads.get)
+            prediction_map[y // 4, x // 4] = best_mode
+            
 
-        # Predicted_frame
-        if best_mode == "Vertical":
-            predicted_frame[y:y+B, x:x+B] = Vertical_predicted_block
-        elif best_mode == "Horizontal":
-            predicted_frame[y:y+B, x:x+B] = Horizontal_predicted_block
-        else :
-            predicted_frame[y:y+B, x:x+B] = DC_predicted_block
-        
-        
+            # Predicted_frame
+            if best_mode == "Vertical":
+                predicted_frame[y:y+B, x:x+B] = Vertical_predicted_block
+            elif best_mode == "Horizontal":
+                predicted_frame[y:y+B, x:x+B] = Horizontal_predicted_block
+            else :
+                predicted_frame[y:y+B, x:x+B] = DC_predicted_block
+            
+            
 
 
 
-        # Μερος Δ DCT, κβαντοποιηση, run level
+            # Μερος Δ DCT, κβαντοποιηση, run level
 
-        residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
+            residual = original_block.astype(np.int32) - predicted_frame[y:y+B, x:x+B].astype(np.int32)
 
-        A = DCT.create_DCT_matrix()
-        dct = A @ residual @ A.T
-        
-        
+            A = DCT.create_DCT_matrix()
+            dct = A @ residual @ A.T
+            
+            
 
-        
-        
-        
-        # Reconstructed_frame, ΚΒΑΝΤΟΠΟΙΗΣΗ
-        for q in range(len(Qstep)):
+            
+            
+            
+            # Reconstructed_frame, ΚΒΑΝΤΟΠΟΙΗΣΗ, υπολογισμος run level last για καθε block
+           
             triples = []
+            # κβαντοποιηση
             K_residual = np.sign(dct/Qstep[q]) * np.floor(np.abs(dct/Qstep[q]) + 0.5)
+            # αποκωδικοποιηση 
             dequantized_dct = K_residual * Qstep[q]
             reconstructed_residual = np.rint(A.T @ dequantized_dct @ A).astype(np.int32)
             reconstructed_block = np.clip(predicted_frame[y:y+B, x:x+B].astype(np.int32) + reconstructed_residual,0,255).astype(np.uint8)
@@ -183,35 +195,43 @@ for y in range(0, H, B):
                 for i, j in zigzag_positions
             ])
             triples.append(Run_Level_Last.run_level_last(zigzag_))
+            rll_symbols = Run_Level_Last.run_level_last(zigzag_)
             triples_intra[q].append(triples)
             
+            # Bits των συντελεστών
+            bits_triple[q, 0] += sum(
+                Ex_Golomp.exp_golomb_triple_length(symbol)
+                for symbol in rll_symbols
+            )
 
-        if print_counter_2 < 5:
-            print("Triples :", triples_intra[2])
-            print_counter_2 += 1
+            # Coded block flag: 1 bit για το συγκεκριμένο 4x4
+            bits_cbf[q, 0] += 1
 
+            # Intra mode: 2 bits για το συγκεκριμένο 4x4
+            bits_intra[q, 0] += 2
         
         
+        
 
-        if print_counter < 5:
-            print_counter += 1
-            # Μετρήσεις ενέργειας
-            original_block_energy = np.sum(original_block.astype(np.int32) ** 2)
-            residuals_energy = np.sum(residual ** 2)
-            dct_energy = np.sum(dct ** 2)
-            
-            
-            # Υπολογισμος ενέργεια των συντελεστων DCT
-            zigzag_energy = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
-            
-            dct_original = A @ original_block[0:4] @ A.T
-            zigzag_energy_original = np.array([dct_original[i, j] ** 2 for i, j in zigzag_positions])
-            dct_energy_original = np.sum(dct_original ** 2)
-            print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the original frame is :", (np.sum(zigzag_energy_original[:4]) / dct_energy_original) * 100, "\n\n")
-            
-            print("The percentage of the energy of the first 4 coefficients in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the residual is :", (np.sum(zigzag_energy[:4]) / dct_energy) * 100, "\n\n")
-            
-            print("Residual energy :", residuals_energy,"DCT energy :", dct_energy ,"\n\n")
+            if print_counter < 5:
+                print_counter += 1
+                # Μετρήσεις ενέργειας
+                original_block_energy = np.sum(original_block.astype(np.int32) ** 2)
+                residuals_energy = np.sum(residual ** 2)
+                dct_energy = np.sum(dct ** 2)
+                
+                
+                # Υπολογισμος ενέργεια των συντελεστων DCT
+                zigzag_energy = np.array([dct[i, j] ** 2 for i, j in zigzag_positions])
+                
+                dct_original = A @ original_block[0:4] @ A.T
+                zigzag_energy_original = np.array([dct_original[i, j] ** 2 for i, j in zigzag_positions])
+                dct_energy_original = np.sum(dct_original ** 2)
+                print("The percentage of the energy of the first 4 coefficients for Qstep =", Qstep[q]," in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the original frame is :", (np.sum(zigzag_energy_original[:4]) / dct_energy_original) * 100, "\n\n")
+                
+                print("The percentage of the energy of the first 4 coefficients for Qstep =", Qstep[q]," in zig-zag order for the block", print_counter - 1, "on frame 0 with dct of the residual is :", (np.sum(zigzag_energy[:4]) / dct_energy) * 100, "\n\n")
+                
+                print("Residual energy :", residuals_energy,"DCT energy :", dct_energy ,"\n\n")
 
 for q in range(len(Qstep)):
     # Entropy
@@ -242,6 +262,7 @@ lam = 12
 
 # λουπα για την κωδικοποιηση των 10 πρωτον frames για καθε Qstep
 for q in range(len(Qstep)):
+    frame_pointer = 0
     # Μαζευει τις τριαδες καθε frame για ενα Qstep
     run_level_last_all = []
    
@@ -374,7 +395,12 @@ for q in range(len(Qstep)):
                     upper_right_block_MV = np.array([0, 0])
             
                 MVp = np.round(np.median([upper_right_block_MV, upper_block_MV, left_block_MV], axis=0)).astype(np.int32)
-                
+
+
+                # Αρχικοποίηση κέντρου αναζήτησης από το MVp
+                center_dy_RDO = MVp[0]
+                center_dx_RDO = MVp[1]
+
 
                 # Λουπα για τα 3 βηματα του Three steps search για ROD
                 
@@ -463,6 +489,15 @@ for q in range(len(Qstep)):
                 MV_y_TSS_RDO[y, x] = center_dy_RDO
                 dx = MV_x_TSS_RDO[y, x]
                 dy = MV_y_TSS_RDO[y, x]
+                # Motion Vector Differences
+                MVD_x = dx - MVp[1]
+                MVD_y = dy - MVp[0]
+
+                # Bits για τις δύο συνιστώσες του MVD
+                bits_intre_mvd[q, frame_pointer] += (
+                    Ex_Golomp.exp_golomb_signed_length(MVD_x) +
+                    Ex_Golomp.exp_golomb_signed_length(MVD_y)
+                )
                 
                 # Aντιστάθμιση κίνησης
                 predicted_frame_RDO[y * B:y * B + B, x * B:x * B + B] = previous_frame[y * B + dy : y * B + dy + B, x * B + dx : x * B + dx + B]
@@ -493,16 +528,23 @@ for q in range(len(Qstep)):
                 reconstructed_residual = np.zeros((B, B), dtype=np.float64)
                 triples = []
                 # ZIG ZAG
-                for y in range(0, B, 4):
-                    for x in range(0, B, 4):
+                for y_2 in range(0, B, 4):
+                    for x_2 in range(0, B, 4):
     
-                        block = K_residual[y:y+4, x:x+4]
+                        block = K_residual[y_2:y_2+4, x_2:x_2+4]
                         zigzag_ALL = np.array([
                             block[i, j] 
                             for i, j in zigzag_positions
                         ])
-
-                        triples.append(Run_Level_Last.run_level_last(zigzag_ALL))
+                        rll_symbols = Run_Level_Last.run_level_last(zigzag_ALL)
+                        triples.append(rll_symbols)
+                        # Bits των συντελεστών
+                        bits_triple[q, frame_pointer] += sum(
+                            Ex_Golomp.exp_golomb_triple_length(symbol)
+                            for symbol in rll_symbols
+                        )
+                        # Coded block flag: 1 bit για κάθε block 4x4
+                        bits_cbf[q, frame_pointer] += 1
                 run_level_last_all.append(triples)
 
                             
@@ -648,11 +690,13 @@ for q in range(len(Qstep)):
     probabilities[symbol] * len(codes[symbol])
     for symbol in probabilities
 )
-    
-    print("Huffman codes:")
+    if print_counter_2 < 1:
+        print_counter_2 += 1
+        print("Huffman codes:")
+        for symbol, code in codes.items():
+            print(symbol, ":", code)
     print("Average huffman code length :", average_huffman)
-    for symbol, code in codes.items():
-        print(symbol, ":", code)
+    
 
 
 
@@ -668,6 +712,21 @@ for q in range(len(Qstep)):
 
 
 
+average_bits_per_frame = np.zeros((len(Qstep)), dtype=np.float64)
+
+
+total_bits_per_frame = (
+    bits_triple +
+    bits_cbf +
+    bits_intre_mvd +
+    bits_intra
+)
+
+for q in range(len(Qstep)):
+    print("\nQstep =", Qstep[q])
+    average_bits_per_frame[q] = np.mean(total_bits_per_frame[q])
+    
+    
 
 
 
@@ -675,3 +734,75 @@ for q in range(len(Qstep)):
 
 
 
+# Πίνακες για τα αποτελέσματα κάθε Qstep
+average_psnr = np.zeros(len(Qstep))
+
+
+num_processed_frames = 11
+
+for q in range(len(Qstep)):
+
+    psnr_frames = []
+
+    for f in range(num_processed_frames):
+
+        # Αρχικό frame
+        original = frames[f].astype(np.float64)
+
+        # Ανακατασκευασμένο frame για το συγκεκριμένο Qstep
+        reconstructed = reconstructed_frames_array[q, f].astype(np.float64)
+
+        # Υπολογισμός MSE
+        mse = np.mean((original - reconstructed) ** 2)
+
+        # Υπολογισμός PSNR
+        if mse == 0:
+            psnr = float('inf')
+        else:
+            psnr = 10 * np.log10((255 ** 2) / mse)
+
+        psnr_frames.append(psnr)
+
+    # Μέσο PSNR για τα 11 frames
+    average_psnr[q] = np.mean(psnr_frames)
+
+    
+
+
+# Εκτύπωση αποτελεσμάτων
+print("\nRate-Distortion Results\n")
+
+for q in range(len(Qstep)):
+    print(
+        "Qstep:", Qstep[q],
+        "| Average bits/frame:", average_bits_per_frame[q],
+        "| Average PSNR:", average_psnr[q], "dB"
+    )
+
+
+# Σχεδίαση καμπύλης Rate-Distortion
+plt.figure(figsize=(8, 6))
+
+plt.plot(
+    average_bits_per_frame,
+    average_psnr,
+    marker='o',
+    linestyle='-'
+)
+
+# Αναγραφή του Qstep δίπλα σε κάθε σημείο
+for q in range(len(Qstep)):
+    plt.annotate(
+        f"Qstep = {Qstep[q]}",
+        (average_bits_per_frame[q], average_psnr[q]),
+        xytext=(5, 8),
+        textcoords="offset points"
+    )
+
+plt.xlabel("Average bits per frame")
+plt.ylabel("Average PSNR (dB)")
+plt.title("Rate-Distortion Curve")
+plt.grid(True)
+
+plt.tight_layout()
+plt.show()
