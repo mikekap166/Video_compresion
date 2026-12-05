@@ -26,3 +26,8 @@ def run_level_last(coefficients):
             run = 0
 
     return triples
+
+
+coefficients = [9, 0, 0, -16, 0, 4, 0, 0]
+
+print(run_level_last(coefficients))
